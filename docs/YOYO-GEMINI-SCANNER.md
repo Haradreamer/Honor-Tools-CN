@@ -1,0 +1,79 @@
+# Yoyo × Gemini × Сканер: разводим конфликт без root
+
+**Устройство:** HONOR Magic9 Pro Max (WKL-AN80), китайская прошивка MagicOS · **Дата:** декабрь 2026 · **Root:** не требуется, все шаги обратимы
+
+Кейс-стади полного разрешения конфликта: «при выключенном Yoyo не работает сканер штрихкодов, при включённом — Gemini не назначается ассистентом по умолчанию». Итог: **сканер, камера и Gemini как цифровой помощник работают одновременно, Yoyo изолирован.**
+
+---
+
+## Корневые причины (что выяснилось в ходе диагностики)
+
+1. **Сканер живёт не в Yoyo, а в `com.hihonor.magicvoice`.** Плитка «扫一扫» (QS) → `com.hihonor.lens` → UI сканера `com.hihonor.magicvoice.business.LensHomeActivityNew` и провайдер соглашений `com.hihonor.magicvoice/.voiceui.provider.LensProvider`. Когда magicvoice отключён, `AgreementManager` падает с `IllegalArgumentException: Failed to find provider info` — activity сканера **создаётся и уничтожается сама себя за ~20 мс** (видно в logcat: `LensHomeActivityNew` → `activityDestroyed` в ту же секунду).
+
+2. **`com.hihonor.magicvoice` — это одновременно и голосовой движок Yoyo.** Пока пакет включён (а сканеру нужен):
+   - он **перезаписывает** `settings put secure voice_interaction_service` на `MagicVoiceInteractionService` (в логе видно: `[SPMN]: insert SECURE -- name = voice_interaction_service, package = com.hihonor.magicvoice`) — поэтому Gemini «не назначается»;
+   - кнопка питания захватывается прошивкой: `invoke_hivoice_keypress_type=power` открывает плавающее окно Yoyo (`FloatContentLayout`, владелец — `com.hihonor.magicvoice`), минуя фреймворк ассистента.
+
+3. **`yoyo_auto_service=1`** — флаг-автоназначение: при вызове ассистента magicvoice вписывает себя дефолтным VIS. При `=0` перехват прекращается (проверено повторными вызовами).
+
+4. **Shell не может отключить отдельные компоненты magicvoice** (`pm disable-user` компонента → `SecurityException: Shell cannot change component state ... to 3`). Root на WKL-AN80 недостижим без разблокировки загрузчика (`ro.boot.flash.locked=1`, кодов Honor не выдаёт) → отключить только `MagicVoiceInteractionService` напрямую нельзя.
+
+5. **Ловушка взаимной блокировки камеры:** если окно сканера осталось открытым, а камера запущена, оба приложения держат camera HAL → **чёрный экран в обоих**. Лечится `am force-stop` обоих или перезагрузкой.
+
+## Решение
+
+```bash
+# 1. Сканер: включить пакеты (если отключены)
+adb shell pm enable com.hihonor.magicvoice
+adb shell pm enable com.hihonor.lens
+adb shell pm enable com.hihonor.visionengine
+
+# 2. Ассистент: Gemini + запрет автоназначения Yoyo
+adb shell settings put secure voice_interaction_service \
+  com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService
+adb shell settings put secure yoyo_auto_service 0
+
+# 3. Кнопка питания: убрать прямой вызов hivoice
+adb shell settings put secure invoke_hivoice_keypress_type none
+
+# 4. Изоляция Yoyo (пакет остаётся включённым — сканер работает):
+adb shell appops set --uid com.hihonor.magicvoice RECORD_AUDIO ignore          # глухой
+adb shell appops set com.hihonor.magicvoice RECORD_AUDIO_HOTWORD ignore        # без хотворада
+adb shell appops set com.hihonor.magicvoice SYSTEM_ALERT_WINDOW deny           # без плавающих окон
+```
+
+Почему именно appops: сканеру нужны пакет + камера (CAMERA не тронута) + activity-интерфейс (не оверлей). Микрофон и `SYSTEM_ALERT_WINDOW` используются только голосовым Yoyo.
+
+## Проверка
+
+- Шторка → плитка сканера → QR сканируется, камера подключается (`dumpsys media.camera` → `CONNECT device 0 client for package com.hihonor.magicvoice`).
+- Вызов ассистента (KEYCODE_ASSIST / удержание «домой») → открывается Gemini (`...robin.ui.floaty.activity.FloatyActivity`), `voice_interaction_service` не перезаписывается.
+- Удержание питания → без окна Yoyo (0 окон `FloatContentLayout`).
+- Оба приложения не открывать одновременно (п.5 выше).
+
+## Откат
+
+```bash
+adb shell settings put secure yoyo_auto_service 1
+adb shell settings put secure voice_interaction_service \
+  com.hihonor.magicvoice/com.hihonor.magicvoice.voiceui.service.MagicVoiceInteractionService
+adb shell settings put secure invoke_hivoice_keypress_type power
+adb shell appops set --uid com.hihonor.magicvoice RECORD_AUDIO default
+adb shell appops set com.hihonor.magicvoice RECORD_AUDIO_HOTWORD default
+adb shell appops set com.hihonor.magicvoice SYSTEM_ALERT_WINDOW default
+```
+
+## Диагностические команды (как искать похожее на других сборках)
+
+```bash
+adb shell settings get secure voice_interaction_service          # кто ассистент
+adb shell logcat -d | grep SPMN | grep voice_interaction         # кто перезаписывает настройку
+adb shell dumpsys window | grep mCurrentFocus                    # кто на экране
+adb shell dumpsys media.camera | grep CONNECT                    # кто держит камеру
+adb shell appops get <package>                                   # uid-mode vs package-mode
+adb shell dumpsys package <package> | grep enabled=              # 0=default 1=enabled 2=disabled
+```
+
+---
+
+*English summary: on Chinese MagicOS the QR scanner UI and its agreement provider live inside `com.hihonor.magicvoice` — the same package that hosts the Yoyo voice engine. Keep the package enabled for the scanner, set `yoyo_auto_service=0`, pin `voice_interaction_service` to Google's GsaVoiceInteractionService, free the power key (`invoke_hivoice_keypress_type=none`) and neuter Yoyo via appops (`RECORD_AUDIO` uid ignore, hotword ignore, `SYSTEM_ALERT_WINDOW` deny). No root; fully reversible.*
