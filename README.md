@@ -56,7 +56,7 @@ Originally focused on **Chinese MagicOS builds**, including development and test
 To report a problem, open a [GitHub Issue](https://github.com/Haradreamer/Honor-Tools-CN/issues) with the HONOR model, region, MagicOS version, tool version, USB/Wi-Fi connection method and a redacted error log.
 
 
-[Installation guide](docs/INSTALLATION.md) · [Changelog](CHANGELOG.md)
+[Installation guide](docs/INSTALLATION.md) · [Yoyo × Gemini × scanner without root](docs/YOYO-GEMINI-SCANNER.md) · [Changelog](CHANGELOG.md)
 
 ## 🌐 Other Haradreamer Tools projects
 
