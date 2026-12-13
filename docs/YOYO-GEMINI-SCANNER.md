@@ -42,13 +42,23 @@ adb shell appops set com.hihonor.magicvoice RECORD_AUDIO_HOTWORD ignore        #
 adb shell appops set com.hihonor.magicvoice SYSTEM_ALERT_WINDOW deny           # без плавающих окон
 ```
 
-Почему именно appops: сканеру нужны пакет + камера (CAMERA не тронута) + activity-интерфейс (не оверлей). Микрофон и `SYSTEM_ALERT_WINDOW` используются только голосовым Yoyo.
+Почему именно appops: сканеру нужны пакет + камера (CAMERA не тронута) + activity-интерфейс. Микрофон отключает голосовые команды и хотворд.
+
+> ⚠️ **Ограничение:** `SYSTEM_ALERT_WINDOW: deny` **не останавливает** флоат Yoyo (`FloatContentLayout`) — как системное приложение magicvoice добавляет окна внутреннего типа (`KEYGUARD_DIALOG`), минуя этот appop. Окно Yoyo появится, но не услышит и не выполнит команду.
+
+> ⚠️ **Перехват возрождается:** magicvoice перезаписывает `voice_interaction_service` при перезагрузке (boot-receiver) и по некоторым событиям, даже при `yoyo_auto_service=0`. Надёжная процедура восстановления — писать настройку, пока пакет выключен:
+> ```bash
+> adb shell pm disable-user --user 0 com.hihonor.magicvoice
+> adb shell settings put secure voice_interaction_service com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService
+> adb shell pm enable com.hihonor.magicvoice
+> ```
+> Если `settings put` выполнить при живом magicvoice, его наблюдатель откатывает значение за ~100 мс. Долговременная защита без root — watchdog (например, Tasker с `WRITE_SECURE_SETTINGS`, профиль на смену custom setting).
 
 ## Проверка
 
 - Шторка → плитка сканера → QR сканируется, камера подключается (`dumpsys media.camera` → `CONNECT device 0 client for package com.hihonor.magicvoice`).
 - Вызов ассистента (KEYCODE_ASSIST / удержание «домой») → открывается Gemini (`...robin.ui.floaty.activity.FloatyActivity`), `voice_interaction_service` не перезаписывается.
-- Удержание питания → без окна Yoyo (0 окон `FloatContentLayout`).
+- Удержание питания → без микрофона Yoyo не выполняет команд; визуально флоат может появиться (см. ограничение выше).
 - Оба приложения не открывать одновременно (п.5 выше).
 
 ## Откат
