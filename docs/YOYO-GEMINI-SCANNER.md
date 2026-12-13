@@ -54,6 +54,22 @@ adb shell appops set com.hihonor.magicvoice SYSTEM_ALERT_WINDOW deny           #
 > ```
 > Если `settings put` выполнить при живом magicvoice, его наблюдатель откатывает значение за ~100 мс. Долговременная защита без root — watchdog (например, Tasker с `WRITE_SECURE_SETTINGS`, профиль на смену custom setting).
 
+## Watchdog-приложение (AssistantGuard): что сработало и что нет
+
+Для постоянной защиты собрано минимальное приложение `local.apex.assistantguard` (foreground service + AlarmManager 30 c + BOOT_COMPLETED, `WRITE_SECURE_SETTINGS` через `pm grant`). Выводы тестов на WKL-AN80 (MagicOS 11):
+
+- **Пока приложение открыто** — оно возвращает Gemini после захвата за секунды (подтверждено логом: захват → magicvoice ≤20 c → GEMINI на следующем тике 2 c).
+- **Хоноровская «оптимизация» убивает фон:** standby-bucket возвращается в restricted (40) сразу после `am set-standby-bucket active`; AlarmManager откладывает будильник на **+3 суток** политикой `unknown(4)` (собственный механизм powergenie). AOSP-deviceidle-whitelist (`dumpsys deviceidle whitelist +pkg`) снимает deferral, но Honor-policy перекрывает обратно.
+- **Решение фоновой работы — ручные переключатели Honor:** Настройки → Приложения → AssistantGuard → Использование батареи → Настройки запуска → выключить «Автоматическое управление», включить «Автозапуск», «Косвенный запуск», «Работа в фоновом режиме». После этого будильник стабильно 30 c. Тест: захваченное значение возвращено в фоне за ≤65 c.
+- **Предел автоматизации без root:** пока у magicvoice активен bound-interactor, его ContentObserver откатывает *любую* запись (в т.ч. от shell) за 1–2 с — возможна скрытая ping-pong «наш тик → мгновенный откат». Когда interactor заморожен powergenie, запись «прилипает». Итог: фоновый watchdog восстанавливает Gemini *вероятностно*, а гарантированный ремонт — только процедура `disable → set → enable` (нужны привилегии shell/root или ручное открытие приложения-сторожа).
+
+## Практические грабли прошивки (сэкономят часы)
+
+- **Установка APK через adb виснет/отклоняется**, если экран выключен или заблокирован: ошибка `INSTALL_FAILED_ABORTED: User rejected permissions` вводит в заблуждение — установщик Honor падает по «activity go paused». Лечение: разбудить экран (`input keyevent KEYCODE_WAKEUP` + свайп), ставить снова. Ночью на это маскируется активный «Режим сон».
+- Логи приложений подавляются системой — отлаживаться удобнее выводом состояния прямо в UI приложения + `screencap`.
+- `pm grant android.permission.WRITE_SECURE_SETTINGS` работает только если разрешение **задекларировано в манифесте** (иначе grant молча не даёт право на запись).
+- Shizuku (adb-активация) работает, интеграция через `rikka.shizuku.ShizukuProvider` + API возможна, но избыточна: те же права shell не дают disable компонентов magicvoice (`Shell cannot change component state`), а пакетный disable → set → enable приложение может выполнить только с Shizuku `newProcess`/UserService.
+
 ## Проверка
 
 - Шторка → плитка сканера → QR сканируется, камера подключается (`dumpsys media.camera` → `CONNECT device 0 client for package com.hihonor.magicvoice`).
