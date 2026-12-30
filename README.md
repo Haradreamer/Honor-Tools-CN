@@ -70,4 +70,6 @@ To report a problem, open a [GitHub Issue](https://github.com/Haradreamer/Honor-
 
 Free independent project. Support is voluntary. Not affiliated with HONOR, HUAWEI or Google.
 
+If you find **MagicOS CN Tool** useful, give it a ⭐ on [GitHub](https://github.com/Haradreamer/Honor-Tools-CN). It helps the project grow.
+
 **Haradreamer**
